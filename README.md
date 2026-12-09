@@ -95,55 +95,47 @@ Street tiles are the default. Selecting Satellite changes the tile provider. Lea
 
 ## 4. DATA FLOW DIAGRAM (DFD)
 
-**Figure 4. Level 1 DFD of a commuter request.** Rounded boxes are processes, cylinders are internal data stores, and rectangles are external participants. Arrow labels name the exchanged data. The tile provider in this figure represents the two map services in Figure 3.
+A trip search begins with two place IDs. PHP looks up those places, follows the stored route lines between them, and passes the distance of each ride to the fare calculator. The results page receives both the boarding instructions and the cost of each leg.
+
+**Figure 4. Level 1 data flow diagram.** Rounded boxes show the four core processes, cylinders show internal data stores, and rectangles show outside participants. Double-headed arrows represent a paired request/response or cache read/write; **Map tile providers** combines OpenStreetMap and Esri World Imagery from Figure 3.
 
 ```mermaid
-flowchart TD
+flowchart LR
     user["Commuter"]
-    intake("1.0 Select places and trip inputs")
-    plan("2.0 Match routes and build itinerary")
-    walk("3.0 Resolve walking directions")
-    fare("4.0 Estimate fare")
-    present("5.0 Present guide and map")
-    catalog[("D1 Transit catalog")]
-    rates[("D2 Fare rules")]
-    cache[("D3 Terminal walking cache")]
-    device["Device geolocation"]
+    p1("1.0 Plan jeepney trip")
+    p2("2.0 Resolve walking path")
+    p3("3.0 Calculate fare")
+    p4("4.0 Render guide and map")
+    d1[("D1 Transit catalog")]
+    d2[("D2 Fare rules")]
+    d3[("D3 Terminal walking cache")]
+    device["Browser geolocation"]
     ors["HeiGIT openrouteservice"]
-    tiles["Selected map tile provider"]
+    tiles["Map tile providers"]
 
-    user -->|"Places, passenger, vehicle, or fare query"| intake
-    intake -->|"Position request"| device
-    device -->|"Coordinates or permission status"| intake
-    catalog -->|"Eligible places and coordinates"| intake
-    intake -->|"Trip selections"| plan
-    intake -->|"Route or distance and fare choices"| fare
-    catalog -->|"Routes, ordered stops, traces, and prepared pairs"| plan
-    catalog -->|"Route and stop distances"| fare
-    intake -->|"Optional device-to-place endpoints"| walk
-    plan -->|"Optional terminal pair"| walk
-    cache -->|"Saved terminal path"| walk
-    walk -->|"New fixed-terminal path"| cache
-    walk -->|"Walking coordinates"| ors
-    ors -->|"Path, metres, duration, and steps"| walk
-    walk -->|"Resolved terminal footpath, distance, and steps"| plan
-    plan -->|"Ride distances and fare choices"| fare
-    rates -->|"Base and incremental rates"| fare
-    plan -->|"Ride legs, transfer stop, or no-match result"| present
-    fare -->|"Per-ride or standalone fare and breakdown"| present
-    walk -->|"Live GPS footpath or fallback distance"| present
-    catalog -->|"Stop pins and route lines"| present
-    present -->|"Map position request"| device
-    device -->|"Map GPS coordinates or error status"| present
-    present -->|"Tile coordinates and zoom"| tiles
-    tiles -->|"Map images"| present
-    present -->|"Guide, map, estimates, or validation feedback"| user
+    user -->|"Trip, fare, or map query"| p1
+    p1 <-->|"Position request / GPS"| device
+    d1 -->|"Places, routes & stops"| p1
+    p1 -->|"Walk endpoints"| p2
+    p1 -->|"Ride or custom distance"| p3
+    p1 -->|"Route legs & stops"| p4
+    p2 <-->|"Read / save terminal path"| d3
+    p2 <-->|"Coords / footpath & steps"| ors
+    p2 -->|"Walking path & steps"| p4
+    d2 -->|"Base & per-km rates"| p3
+    p3 -->|"Fare breakdown"| p4
+    p4 <-->|"Tile coords / map images"| tiles
+    p4 -->|"Guide, map & fares"| user
 ```
 
-- **D1 · Transit catalog.** Seven tables hold places, terminals, routes, geometry, stops, stop order, and prepared journey-to-route matches. PHP matches the requested places to a corridor, extracts the relevant part of its line, and identifies a shared stop when two rides are needed. The map fetches the site's local San Pedro boundary GeoJSON directly and layers it with the catalog overlays.
-- **D2 · Fare rules.** PHP reads the base and incremental amounts for the selected jeepney type. The calculator applies the distance and passenger rules to each ride and sums the resulting fares. The browser uses the same rate configuration for interactive Fare guide calculations.
-- **D3 · Terminal walking cache.** For a fixed terminal pair, PHP checks for a stored path before calling openrouteservice and saves successful responses for reuse. For a device-to-place walk, the browser can reuse a successful result in the current tab's session storage. Personal GPS walks and submitted trip searches have no corresponding SQL history table.
-- **Delivery.** The planner normally submits an HTML `GET /routes` request, while legacy `POST /routes` and `POST /fares` form submissions are converted via `303 See Other` Post-Redirect-Get redirects into clean shareable `GET` URLs (`index.php`). PHP renders the itinerary and supplies JSON to the map. The project also exposes JSON endpoints for the same planning and fare services. A GPS walking request travels through the site's own PHP endpoint to openrouteservice, while the **Center on my location** map control reads browser geolocation directly to plot the commuter's pin. If street directions are unavailable, the nearest-place feature can still show straight-line distance, and fixed terminal connections retain their reference walking estimates.
+| Data store | How the site uses it |
+| --- | --- |
+| D1 · Transit catalog | Seven tables describe places, terminals, routes, stops, the order of stops, route geometry, and known origin–destination pairs. PHP uses these records to trace the part of a route commuters will take. The map draws that section along with the stop markers and a locally stored San Pedro boundary. |
+| D2 · Fare rules | PHP reads the base fare and the rate for each additional kilometre. It calculates each boarding separately and adds the fares for a two-jeepney trip. The browser uses the same rates when commuters change the distance in the **Fare guide**. |
+| D3 · Terminal walking cache | Once the site obtains walking directions between two terminals, it can reuse that path for other commuters. When commuters request directions from their current position, the browser can reuse the result in the same tab. The project database keeps no record of commuters' GPS positions or trip histories. |
+
+The standard trip form opens `GET /routes` with the selections in the URL, so commuters can reopen or share the result. Older forms that submit by POST redirect to the same kind of link. PHP renders the itinerary and sends the map its route data as JSON. A street-walking request goes through PHP to openrouteservice. If that service is unavailable, the site can still show the straight-line distance to a nearby starting place or the stored walking estimate between terminals. Resolved terminal walking distances also inform itinerary ordering alongside transfers and ride distance, and **Center on my location** uses browser geolocation directly to display the commuter's pin on the map.
+
 
 ## 5. USE CASE DIAGRAM
 
